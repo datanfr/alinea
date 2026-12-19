@@ -6,6 +6,7 @@ use App\Repository\ConsultationLoiRepository;
 use App\Repository\DemandeAnalyseRepository;
 use App\Repository\ResumeIaRepository;
 use App\Service\AnalyseAmendementIa;
+use App\Service\CachePages;
 use App\Service\NotificationAnalyse;
 use Doctrine\DBAL\Connection;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -143,7 +144,7 @@ class ApiIaController extends AbstractController
      * remplacement (régénération volontaire après changement de prompt).
      */
     #[Route('/analyses', name: 'api_ia_analyses', methods: ['POST'])]
-    public function analyses(Request $request, ResumeIaRepository $resumes): JsonResponse
+    public function analyses(Request $request, ResumeIaRepository $resumes, CachePages $cachePages): JsonResponse
     {
         $this->verifierJeton($request);
 
@@ -181,6 +182,12 @@ class ApiIaController extends AbstractController
             ++$enregistrees;
         }
 
+        // Les pages montrent les analyses : elles doivent les voir arriver
+        // (l'agent pousse par lots, l'avancement reste visible au fil de l'eau).
+        if ($enregistrees > 0) {
+            $cachePages->vider();
+        }
+
         return $this->json([
             'enregistrees' => $enregistrees,
             'rejetees' => $rejetees,
@@ -213,10 +220,13 @@ class ApiIaController extends AbstractController
         Request $request,
         DemandeAnalyseRepository $demandes,
         NotificationAnalyse $notification,
+        CachePages $cachePages,
     ): JsonResponse {
         $this->verifierJeton($request);
 
         $demandes->cloturer($dossier);
+        // Avant l'email « c'est prêt » : le lien doit ouvrir la page à jour.
+        $cachePages->vider();
 
         return $this->json([
             'cloturee' => $dossier,

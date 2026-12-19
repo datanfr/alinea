@@ -183,6 +183,43 @@ class LoiRepository
     }
 
     /**
+     * Date de dernière modification de la page de chaque loi, pour le
+     * <lastmod> du sitemap : la dernière analyse IA d'un de ses amendements
+     * AN, à défaut la date du texte. Les robots ne repassent ainsi que sur
+     * les pages qui ont bougé. Approximation assumée : les analyses Sénat
+     * (SEN…) et les imports de débats ou de jurisprudence n'y figurent pas.
+     *
+     * @return array<string, string> id => date AAAA-MM-JJ (lois sans date absentes)
+     */
+    public function datesModificationPourSitemap(): array
+    {
+        $dates = $this->connection->fetchAllKeyValue(
+            "SELECT trim(t.id), greatest(
+                 " . self::DATE_TRI . ",
+                 to_char(m.maj, 'YYYY-MM-DD')
+             )
+             FROM legifrance.texte_version t
+             LEFT JOIN (
+                 SELECT jsonb_path_query_first(ds.data, '$.actesLegislatifs.** ? (@.xsiType == \"Promulgation_Type\").codeLoi') #>> '{}' AS num,
+                        max(md.maj) AS maj
+                 FROM (
+                     SELECT d.data->>'dossierRef' AS dossier, max(r.maj_le) AS maj
+                     FROM alinea.resume_ia r
+                     JOIN assemblee.amendements a ON a.uid = r.cible_id
+                     JOIN assemblee.documents d ON d.uid = a.data->>'texteLegislatifRef'
+                     WHERE r.type_cible = 'amendement'
+                     GROUP BY 1
+                 ) md
+                 JOIN assemblee.dossiers ds ON ds.uid = md.dossier
+                 GROUP BY 1
+             ) m ON m.num = t." . self::NUM . "
+             WHERE t.nature = 'LOI' AND t.id LIKE 'JORFTEXT%'"
+        );
+
+        return array_filter($dates, static fn (mixed $d): bool => \is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1);
+    }
+
+    /**
      * Numéros de loi (« 2025-532 ») d'un lot d'ids JORFTEXT : relie les
      * consultations de pages (comptées par id) aux dossiers AN (rattachés
      * par numéro). Les ids inconnus sont simplement absents du résultat.

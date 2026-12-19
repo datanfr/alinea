@@ -13,6 +13,8 @@ use App\Repository\ResumeIaRepository;
 use App\Repository\SenatRepository;
 use App\Service\AnalyseAmendementIa;
 use App\Service\AnalyseArrierePlan;
+use App\Service\CachePages;
+use App\Service\DetectionRobot;
 use App\Service\NotificationAnalyse;
 use App\Service\ProvenanceAnalyseur;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -28,7 +30,7 @@ class LoiController extends AbstractController
     private const PAR_PAGE = 25;
 
     #[Route('/', name: 'loi_index')]
-    public function index(Request $request, LoiRepository $lois): Response
+    public function index(Request $request, LoiRepository $lois, CachePages $cachePages): Response
     {
         $query = $request->query->get('q');
         $page = max(1, $request->query->getInt('page', 1));
@@ -36,14 +38,14 @@ class LoiController extends AbstractController
 
         $resultat = $lois->search($query, $page, self::PAR_PAGE, $horsVigueur);
 
-        return $this->render('loi/index.html.twig', [
+        return $cachePages->publique($this->render('loi/index.html.twig', [
             'lois' => $resultat['lois'],
             'total' => $resultat['total'],
             'query' => $query,
             'horsVigueur' => $horsVigueur,
             'page' => $page,
             'pages' => max(1, (int) ceil($resultat['total'] / self::PAR_PAGE)),
-        ]);
+        ]));
     }
 
     #[Route('/loi/{id}', name: 'loi_show', requirements: ['id' => '[A-Z0-9]{20}'])]
@@ -60,6 +62,8 @@ class LoiController extends AbstractController
         DemandeAnalyseRepository $demandes,
         ConsultationLoiRepository $consultations,
         CacheInterface $cache,
+        CachePages $cachePages,
+        Request $request,
         #[Autowire(env: 'bool:IA_ANALYSE_DIFFEREE')] bool $analyseDifferee,
     ): Response {
         $loi = $lois->find($id);
@@ -70,8 +74,53 @@ class LoiController extends AbstractController
 
         // Point de consultation : priorise le traitement IA de fond
         // (app:ia:demandes --toutes traite les lois les plus vues d'abord).
-        $consultations->compter($loi['id']);
+        // Les robots ne comptent pas.
+        if (!DetectionRobot::estRobot($request)) {
+            $consultations->compter($loi['id']);
+        }
 
+        // La page porte des jetons CSRF et des messages flash : elle est
+        // rendue à chaque requête, mais tout ce qui ne dépend que des données
+        // (texte, amendements, analyses, jurisprudence) sort du cache des
+        // pages. Seul l'état du traitement IA est relu à chaque fois.
+        $page = $cachePages->donnees(
+            'loi_' . $loi['id'],
+            fn (): array => $this->construirePage($loi, $lois, $amendements, $debats, $senatRepository, $jurisprudences, $analyseur, $resumes, $cache)
+        );
+
+        $statutIa = null;
+        if ($page['dossierUid'] !== null && $page['totalJuges'] > 0) {
+            $statutIa = match (true) {
+                $page['analysesFaites'] >= $page['totalJuges'] => 'complet',
+                $arrierePlan->estEnCours($page['dossierUid']) => 'en_cours',
+                $analyseDifferee && $demandes->enAttente($page['dossierUid']) => 'demande',
+                default => 'a_faire',
+            };
+        }
+
+        return $this->render('loi/show.html.twig', ['loi' => $loi, 'statutIa' => $statutIa] + $page);
+    }
+
+    /**
+     * Données de la page d'une loi, hors état du traitement IA : le tout
+     * est mis en cache (CachePages), d'où des tableaux sérialisables et des
+     * URL relatives.
+     *
+     * @param array<string, mixed> $loi
+     *
+     * @return array<string, mixed>
+     */
+    private function construirePage(
+        array $loi,
+        LoiRepository $lois,
+        AmendementRepository $amendements,
+        DebatRepository $debats,
+        SenatRepository $senatRepository,
+        JurisprudenceRepository $jurisprudences,
+        ProvenanceAnalyseur $analyseur,
+        ResumeIaRepository $resumes,
+        CacheInterface $cache,
+    ): array {
         $articles = $lois->findArticles($loi['id']);
         $dossier = $amendements->findDossierPourLoi($loi['num']);
         $nbAmendements = null;
@@ -79,7 +128,6 @@ class LoiController extends AbstractController
         $amendementsParArticle = [];
         $autresParDivision = [];
         $autresTotal = 0;
-        $statutIa = null;
         $analysesFaites = 0;
         $totalJuges = 0;
         $topDebat = [];
@@ -165,14 +213,6 @@ class LoiController extends AbstractController
         $ia = ['analyses' => $juges !== [] ? $resumes->analysesAmendements(array_column($juges, 'uid')) : []];
         $totalJuges = \count($juges);
         $analysesFaites = \count($ia['analyses']);
-        if ($dossier !== null && $totalJuges > 0) {
-            $statutIa = match (true) {
-                $analysesFaites >= $totalJuges => 'complet',
-                $arrierePlan->estEnCours($dossier['uid']) => 'en_cours',
-                $analyseDifferee && $demandes->enAttente($dossier['uid']) => 'demande',
-                default => 'a_faire',
-            };
-        }
 
         if ($juges !== []) {
             $adoptes = array_values(array_filter($juges, static fn (array $a): bool => $a['sort'] === 'Adopté'));
@@ -291,21 +331,20 @@ class LoiController extends AbstractController
             }
         }
 
-        return $this->render('loi/show.html.twig', [
-            'loi' => $loi,
+        return [
+            'dossierUid' => $dossier['uid'] ?? null,
             'articles' => $articles,
             'nbAmendements' => $nbAmendements,
             'provenance' => $provenance,
             'amendementsParArticle' => $amendementsParArticle,
             'autresParDivision' => $autresParDivision,
             'autresTotal' => $autresTotal,
-            'statutIa' => $statutIa,
             'analysesFaites' => $analysesFaites,
             'totalJuges' => $totalJuges,
             'topDebat' => $topDebat,
             'senat' => $senat,
             'jurisprudence' => $jurisprudence,
-        ]);
+        ];
     }
 
     /**
@@ -529,6 +568,7 @@ class LoiController extends AbstractController
         LoiRepository $lois,
         AmendementRepository $amendements,
         SenatRepository $senatRepository,
+        CachePages $cachePages,
     ): Response {
         $loi = $lois->find($id);
 
@@ -562,14 +602,14 @@ class LoiController extends AbstractController
             }
         }
 
-        return $this->render('loi/amendements.html.twig', [
+        return $cachePages->publique($this->render('loi/amendements.html.twig', [
             'loi' => $loi,
             'dossier' => $dossier,
             'dossierSenat' => $dossierSenat,
             'phases' => $phases,
             'total' => $total,
             'sorts' => $sorts,
-        ]);
+        ]));
     }
 
     #[Route('/loi/{id}/amendement/{uid}', name: 'loi_amendement', requirements: ['id' => '[A-Z0-9]{20}', 'uid' => '[A-Z0-9]+'])]
@@ -581,6 +621,7 @@ class LoiController extends AbstractController
         DebatRepository $debats,
         AnalyseAmendementIa $analyseIa,
         ResumeIaRepository $resumes,
+        CachePages $cachePages,
         #[Autowire(env: 'bool:IA_ANALYSE_DIFFEREE')] bool $analyseDifferee,
     ): Response {
         $loi = $lois->find($id);
@@ -614,7 +655,7 @@ class LoiController extends AbstractController
                 : $analyseIa->analyser($dossier['uid'], [$amendement])['analyses'][$uid] ?? null;
         }
 
-        return $this->render('loi/amendement.html.twig', [
+        return $cachePages->publique($this->render('loi/amendement.html.twig', [
             'loi' => $loi,
             'a' => $amendement,
             'analyse' => $analyse,
@@ -626,7 +667,7 @@ class LoiController extends AbstractController
                 $crCommissions,
                 isset($amendement['legislature']) ? (int) $amendement['legislature'] : null
             ),
-        ]);
+        ]));
     }
 
     /**
@@ -644,6 +685,7 @@ class LoiController extends AbstractController
         SenatRepository $senatRepository,
         AnalyseAmendementIa $analyseIa,
         ResumeIaRepository $resumes,
+        CachePages $cachePages,
         #[Autowire(env: 'bool:IA_ANALYSE_DIFFEREE')] bool $analyseDifferee,
     ): Response {
         $loi = $lois->find($id);
@@ -666,7 +708,7 @@ class LoiController extends AbstractController
                 : $analyseIa->analyser($dossier['uid'], [$amendement])['analyses'][$uid] ?? null;
         }
 
-        return $this->render('loi/amendement_senat.html.twig', [
+        return $cachePages->publique($this->render('loi/amendement_senat.html.twig', [
             'loi' => $loi,
             'a' => $amendement,
             'analyse' => $analyse,
@@ -675,6 +717,6 @@ class LoiController extends AbstractController
                 $amendement['numero'],
                 $amendement['date_depot']
             ),
-        ]);
+        ]));
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Controller;
 
+use App\Service\CachePages;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -9,8 +10,8 @@ use Symfony\Component\Routing\Attribute\Route;
 class PageController extends AbstractController
 {
     #[Route('/mentions-legales', name: 'mentions_legales')]
-    public function mentionsLegales(): Response
+    public function mentionsLegales(CachePages $cachePages): Response
     {
-        return $this->render('page/mentions_legales.html.twig');
+        return $cachePages->publique($this->render('page/mentions_legales.html.twig'));
     }
 }

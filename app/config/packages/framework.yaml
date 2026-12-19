@@ -8,6 +8,16 @@ framework:
     #esi: true
     #fragments: true
 
+when@prod:
+    framework:
+        # Proxy HTTP intégré : les réponses marquées publiques (voir
+        # App\Service\CachePages) sont resservies depuis var/cache/prod/http_cache
+        # sans démarrer de contrôleur ni toucher la base. En-tête
+        # X-Symfony-Cache (fresh, miss, stale…) pour vérifier avec curl -I.
+        http_cache:
+            enabled: true
+            trace_level: short
+
 when@test:
     framework:
         test: true

@@ -17,3 +17,9 @@ framework:
         # Namespaced pools use the above "app" backend by default
         #pools:
             #my.dedicated.cache: null
+        pools:
+            # Données des pages de lois (voir App\Service\CachePages),
+            # vidé à l'arrivée d'analyses IA et après les imports.
+            cache.pages:
+                adapter: cache.app
+                default_lifetime: 21600

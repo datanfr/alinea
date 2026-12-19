@@ -1,4 +1,36 @@
+# Robots d'entraînement d'IA et outils SEO : aucun intérêt pour le site,
+# une charge réelle pour l'hébergement. Ceux qui respectent ce fichier
+# s'arrêtent ici ; les autres sont filtrés par Cloudflare. Les robots de
+# recherche des IA (OAI-SearchBot, ChatGPT-User, PerplexityBot,
+# Claude-SearchBot…) restent admis : ils citent le site dans leurs réponses.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+User-agent: CCBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bytespider
+User-agent: Amazonbot
+User-agent: meta-externalagent
+User-agent: FacebookBot
+User-agent: cohere-ai
+User-agent: Diffbot
+User-agent: ImagesiftBot
+User-agent: Omgilibot
+User-agent: Timpibot
+User-agent: PetalBot
+User-agent: SemrushBot
+User-agent: AhrefsBot
+User-agent: MJ12bot
+User-agent: DotBot
+User-agent: DataForSeoBot
+User-agent: BLEXBot
+Disallow: /
+
+# Moteurs de recherche : tout sauf l'API, à un rythme modéré
+# (Crawl-delay est suivi par Bing et Yandex, ignoré par Google).
 User-agent: *
+Crawl-delay: 10
 Disallow: /api/
 
 Sitemap: https://alinea.remikel.fr/sitemap.xml
