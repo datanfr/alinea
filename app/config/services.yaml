@@ -15,6 +15,9 @@ parameters:
     env(NOTIFICATION_EMAIL): ''
     env(IA_API_JETON): ''
     env(ALINEA_DISTANT_URL): 'https://alinea.remikel.fr'
+    # Secret ajouté par Cloudflare (en-tête X-Alinea-Origine) : vide =
+    # pas de contrôle, sinon tout accès direct au serveur reçoit un 403.
+    env(ORIGINE_CLOUDFLARE_SECRET): ''
 
 services:
     # default configuration for services in *this* file
