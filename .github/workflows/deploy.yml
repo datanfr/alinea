@@ -23,6 +23,6 @@ jobs:
           cd ${{ secrets.DEPLOY_PATH }}
           git pull origin main
           cd app
+          # Les auto-scripts de composer install vident déjà le cache (APP_ENV=prod)
           php ~/composer.phar install --no-interaction --prefer-dist --no-dev --optimize-autoloader
-          php bin/console cache:clear --env=prod
           EOF
