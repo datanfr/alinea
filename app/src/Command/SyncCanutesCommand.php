@@ -46,8 +46,9 @@ class SyncCanutesCommand extends Command
         ['senat', 'ameli_sor', 'id', '', 2000],
         ['senat', 'ameli_ent', 'id', '', 2000],
         ['senat', 'ameli_com_ameli', 'entid', '', 2000],
-        ['senat', 'ameli_sen_ameli', 'entid', '', 2000],
+        // Groupes politiques avant les sénateurs (FK fk_sen_sengrppol_grppol).
         ['senat', 'ameli_grppol_ameli', 'entid', '', 2000],
+        ['senat', 'ameli_sen_ameli', 'entid', '', 2000],
         ['senat', 'ameli_mot', 'id', '', 2000],
         ['senat', 'ameli_irr', 'id', '', 2000],
         ['senat', 'ameli_avicom', 'id', '', 2000],
@@ -81,37 +82,45 @@ class SyncCanutesCommand extends Command
         $depuis = (string) $input->getOption('depuis');
         $seule = $input->getOption('table');
 
-        foreach (self::TABLES as [$schema, $table, $pk, $filtre, $page]) {
-            if ($seule !== null && $seule !== $table) {
-                continue;
+        // Une table en échec n'arrête pas les suivantes : sinon une seule
+        // erreur (FK, API) bloque aussi legifrance, et plus aucune loi
+        // n'arrive. La commande finit quand même en échec pour le signaler.
+        $echecs = [];
+        $etape = function (string $titre, callable $synchro, string $unite = 'lignes upsertées') use ($io, &$echecs): void {
+            $io->section($titre);
+            try {
+                $io->writeln(sprintf('  %d %s.', $synchro(), $unite));
+            } catch (\Throwable $e) {
+                $echecs[] = $titre;
+                $io->error($titre . ' : ' . $e->getMessage());
             }
-            $io->section(sprintf('%s.%s', $schema, $table));
-            $n = $this->synchroniserTable($io, $schema, $table, $pk, $filtre, $page);
-            $io->writeln(sprintf('  %d lignes upsertées.', $n));
+        };
+
+        foreach (self::TABLES as [$schema, $table, $pk, $filtre, $page]) {
+            if ($seule === null || $seule === $table) {
+                $etape(sprintf('%s.%s', $schema, $table), fn () => $this->synchroniserTable($io, $schema, $table, $pk, $filtre, $page));
+            }
         }
 
         if ($seule === null || $seule === 'ameli_amd') {
             $cutoff = date('Y-m-d', strtotime('-90 days'));
-            $io->section('senat.ameli_amd (déposés depuis ' . $cutoff . ')');
-            $n = $this->synchroniserTable($io, 'senat', 'ameli_amd', 'id', 'datdep=gte.' . $cutoff, 1000);
-            $io->writeln(sprintf('  %d lignes upsertées.', $n));
-
-            $io->section('senat.ameli_amdsen (signataires des amendements récents)');
-            $n = $this->synchroniserAmdsen($io, $cutoff);
-            $io->writeln(sprintf('  %d lignes upsertées.', $n));
+            $etape('senat.ameli_amd (déposés depuis ' . $cutoff . ')', fn () => $this->synchroniserTable($io, 'senat', 'ameli_amd', 'id', 'datdep=gte.' . $cutoff, 1000));
+            $etape('senat.ameli_amdsen (signataires des amendements récents)', fn () => $this->synchroniserAmdsen($io, $cutoff));
         }
 
         if ($seule === null || $seule === 'texte_version') {
-            $io->section('legifrance.texte_version (publiés depuis ' . $depuis . ')');
             $filtre = 'data->META->META_SPEC->META_TEXTE_CHRONICLE->>DATE_PUBLI=gte.' . $depuis;
-            $n = $this->synchroniserTable($io, 'legifrance', 'texte_version', 'id', $filtre, 200);
-            $io->writeln(sprintf('  %d lignes upsertées.', $n));
+            $etape('legifrance.texte_version (publiés depuis ' . $depuis . ')', fn () => $this->synchroniserTable($io, 'legifrance', 'texte_version', 'id', $filtre, 200));
         }
 
         if ($seule === null || $seule === 'article') {
-            $io->section('legifrance.article (articles des lois publiées depuis ' . $depuis . ')');
-            $n = $this->synchroniserArticles($io, $depuis);
-            $io->writeln(sprintf('  %d articles upsertés.', $n));
+            $etape('legifrance.article (articles des lois publiées depuis ' . $depuis . ')', fn () => $this->synchroniserArticles($io, $depuis), 'articles upsertés');
+        }
+
+        if ($echecs !== []) {
+            $io->error('Synchronisation incomplète, en échec : ' . implode(', ', $echecs));
+
+            return self::FAILURE;
         }
 
         $io->success('Synchronisation terminée.');
